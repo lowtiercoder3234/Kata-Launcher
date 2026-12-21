@@ -10,7 +10,7 @@ local.properties
 .idea/
 *.iml
 
-# Signing (jangan pernah di-commit)
+# Signing
 *.jks
 *.keystore
 *.b64
