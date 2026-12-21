@@ -949,8 +949,12 @@ class MainActivity : AppCompatActivity() {
             favApps.forEach { app ->
                 val tv = TextView(this).apply {
                     text = config.textCase.transform(app.displayLabel)
-                    UiUtils.applyTypography(this, config, typeface, (config.appTextSizeSp * 0.8f).coerceIn(13f, 20f), isSecondary = true)
-                    setTextColor(config.themePreset.textPrimary)
+                   UiUtils.applyTypography(
+    this,
+    config,
+    typeface,
+    config.appTextSizeSp.toFloat()
+)
                     setPadding(0, UiUtils.dp(this@MainActivity, 4), UiUtils.dp(this@MainActivity, 16), UiUtils.dp(this@MainActivity, 4))
                     setOnClickListener { repo.launchApp(app) }
                     setOnLongClickListener {
@@ -966,7 +970,12 @@ class MainActivity : AppCompatActivity() {
             favApps.forEach { app ->
                 val tv = TextView(this).apply {
                     text = config.textCase.transform(app.displayLabel)
-                    UiUtils.applyTypography(this, config, typeface, (config.appTextSizeSp * 0.88f).coerceIn(14f, 22f))
+                  UiUtils.applyTypography(
+    this,
+    config,
+    typeface,
+    config.appTextSizeSp.toFloat()
+)
                     gravity = config.textAlign.gravity
                     setPadding(0, UiUtils.dp(this@MainActivity, 5), 0, UiUtils.dp(this@MainActivity, 5))
                     setOnClickListener { repo.launchApp(app) }
