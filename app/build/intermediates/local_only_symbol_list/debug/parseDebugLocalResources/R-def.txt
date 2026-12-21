@@ -1,0 +1,9 @@
+R_DEF: Internal format may change without notice
+local
+drawable ic_launcher_kata
+string app_manager_title
+string app_name
+string settings_title
+string widget_picker_title
+style Theme.KataLauncher
+style Theme.KataSettings
