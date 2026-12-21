@@ -4,12 +4,11 @@ import android.appwidget.AppWidgetHostView
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
-import android.util.SizeF
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.LinearLayout
 import android.widget.TextView
 import id.minimal.kata.data.LauncherConfig
 import id.minimal.kata.data.PlacedWidget
@@ -18,10 +17,6 @@ import id.minimal.kata.util.UiUtils
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/**
- * Custom grid container that packs Android AppWidgets cleanly into N columns
- * with configurable cell height and gap, plus inline edit-mode resize/reorder controls.
- */
 class WidgetGridContainer(context: Context) : ViewGroup(context) {
 
     interface WidgetActionListener {
@@ -33,10 +28,10 @@ class WidgetGridContainer(context: Context) : ViewGroup(context) {
 
     var listener: WidgetActionListener? = null
 
-    private var columns: Int = 4
-    private var rowHeightPx: Int = UiUtils.dp(context, 76)
-    private var gapPx: Int = UiUtils.dp(context, 10)
-    private var isEditMode: Boolean = false
+    private var columns = 4
+    private var rowHeightPx = UiUtils.dp(context, 76)
+    private var gapPx = UiUtils.dp(context, 10)
+    private var isEditMode = false
     private val items = mutableListOf<ItemRecord>()
 
     private class ItemRecord(
@@ -70,7 +65,6 @@ class WidgetGridContainer(context: Context) : ViewGroup(context) {
         widgets.forEachIndexed { index, meta ->
             val wrapper = FrameLayout(context)
             val hostView = hostViewFactory(meta)
-
             if (hostView != null) {
                 (hostView.parent as? ViewGroup)?.removeView(hostView)
                 wrapper.addView(
@@ -81,20 +75,19 @@ class WidgetGridContainer(context: Context) : ViewGroup(context) {
                     )
                 )
             } else {
-                val fallback = TextView(context).apply {
-                    text = l10n.widgetMissing
-                    gravity = Gravity.CENTER
-                    setTextColor(UiUtils.resolveSecondaryText(config))
-                    textSize = 13f
-                    background = UiUtils.roundedBg(
-                        fillColor = config.themePreset.surfaceColor,
-                        radiusDp = 12f,
-                        context = context,
-                        strokeColor = config.themePreset.dividerColor
-                    )
-                }
                 wrapper.addView(
-                    fallback,
+                    TextView(context).apply {
+                        text = l10n.widgetMissing
+                        gravity = Gravity.CENTER
+                        setTextColor(UiUtils.resolveSecondaryText(config))
+                        textSize = 13f
+                        background = UiUtils.roundedBg(
+                            fillColor = config.themePreset.surfaceColor,
+                            radiusDp = 12f,
+                            context = context,
+                            strokeColor = config.themePreset.dividerColor
+                        )
+                    },
                     FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
                         FrameLayout.LayoutParams.MATCH_PARENT
@@ -110,15 +103,10 @@ class WidgetGridContainer(context: Context) : ViewGroup(context) {
                     strokeColor = config.accentColor,
                     strokeWidthDp = 1.5f
                 )
-                val pad = UiUtils.dp(context, 4)
-                wrapper.setPadding(pad, pad, pad, pad)
-                wrapper.addView(
-                    buildEditOverlay(meta, index, widgets.size, config, l10n),
-                    FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT
-                    )
-                )
+                val inset = UiUtils.dp(context, 4)
+                wrapper.setPadding(inset, inset, inset, inset)
+                addEditControls(wrapper, meta, index, config)
+                installGestureHandling(wrapper, meta, index)
             } else {
                 wrapper.setOnLongClickListener {
                     listener?.onEnterEditMode()
@@ -129,235 +117,286 @@ class WidgetGridContainer(context: Context) : ViewGroup(context) {
             addView(wrapper)
             items.add(ItemRecord(meta, wrapper, hostView))
         }
-
         requestLayout()
     }
 
-    private fun buildEditOverlay(
+    private fun addEditControls(
+        wrapper: FrameLayout,
         meta: PlacedWidget,
         index: Int,
-        total: Int,
-        config: LauncherConfig,
-        l10n: L10n
-    ): View {
-        val overlay = FrameLayout(context).apply {
+        config: LauncherConfig
+    ) {
+        val remove = TextView(context).apply {
+            text = "×"
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setTextColor(0xFFFFFFFF.toInt())
             background = UiUtils.roundedBg(
-                fillColor = 0xA60E0E10.toInt(),
-                radiusDp = 10f,
+                fillColor = 0xCC292929.toInt(),
+                radiusDp = 18f,
+                context = context,
+                strokeColor = config.accentColor
+            )
+            contentDescription = "Remove widget"
+            setOnClickListener { listener?.onRemove(meta.appWidgetId) }
+        }
+        val removeSize = UiUtils.dp(context, 32)
+        wrapper.addView(
+            remove,
+            FrameLayout.LayoutParams(removeSize, removeSize, Gravity.TOP or Gravity.END).apply {
+                val margin = UiUtils.dp(context, 6)
+                topMargin = margin
+                marginEnd = margin
+            }
+        )
+
+        // Bottom-right drag handle. Its touch events are handled by the parent wrapper.
+        val handle = TextView(context).apply {
+            text = "⤢"
+            textSize = 19f
+            gravity = Gravity.CENTER
+            setTextColor(0xFFFFFFFF.toInt())
+            background = UiUtils.roundedBg(
+                fillColor = config.accentColor,
+                radiusDp = 8f,
                 context = context
             )
-            isClickable = true
-            isFocusable = true
+            contentDescription = "Drag to resize widget"
+            isClickable = false
+            isFocusable = false
         }
-
-        val container = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            val p = UiUtils.dp(context, 8)
-            setPadding(p, p, p, p)
-        }
-
-        val topRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-
-        fun pillButton(label: String, accent: Boolean = false, onClick: () -> Unit): TextView {
-            return TextView(context).apply {
-                text = label
-                textSize = 12f
-                setTextColor(if (accent) config.accentColor else 0xFFF2F2EE.toInt())
-                val hp = UiUtils.dp(context, 10)
-                val vp = UiUtils.dp(context, 6)
-                setPadding(hp, vp, hp, vp)
-                background = UiUtils.roundedBg(
-                    fillColor = if (accent) 0x33FFFFFF else 0x22FFFFFF,
-                    radiusDp = 8f,
-                    context = context,
-                    strokeColor = if (accent) config.accentColor else 0x44FFFFFF,
-                    strokeWidthDp = 0.8f
-                )
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    marginEnd = UiUtils.dp(context, 6)
-                }
-                setOnClickListener { onClick() }
+        val handleSize = UiUtils.dp(context, 34)
+        wrapper.addView(
+            handle,
+            FrameLayout.LayoutParams(handleSize, handleSize, Gravity.BOTTOM or Gravity.END).apply {
+                val margin = UiUtils.dp(context, 4)
+                bottomMargin = margin
+                marginEnd = margin
             }
-        }
-
-        if (index > 0) {
-            topRow.addView(pillButton("↑ ${l10n.moveUp}") { listener?.onMove(meta.appWidgetId, -1) })
-        }
-        if (index < total - 1) {
-            topRow.addView(pillButton("↓ ${l10n.moveDown}") { listener?.onMove(meta.appWidgetId, 1) })
-        }
-        topRow.addView(pillButton("× ${l10n.removeWidget}", accent = true) {
-            listener?.onRemove(meta.appWidgetId)
-        })
-
-        val sizeRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = UiUtils.dp(context, 8)
-            }
-        }
-
-        val currentCol = meta.colSpan.coerceIn(1, columns)
-        sizeRow.addView(pillButton("${l10n.widgetWidth} −") {
-            if (currentCol > 1) listener?.onResize(meta.appWidgetId, currentCol - 1, meta.rowSpan)
-        })
-        sizeRow.addView(TextView(context).apply {
-            text = "${currentCol}×${meta.rowSpan}"
-            textSize = 12f
-            setTextColor(0xFFF2F2EE.toInt())
-            val hp = UiUtils.dp(context, 6)
-            setPadding(hp, 0, hp, 0)
-        })
-        sizeRow.addView(pillButton("${l10n.widgetWidth} +") {
-            if (currentCol < columns) listener?.onResize(meta.appWidgetId, currentCol + 1, meta.rowSpan)
-        })
-
-        val heightRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = UiUtils.dp(context, 6)
-            }
-        }
-        heightRow.addView(pillButton("${l10n.widgetHeight} −") {
-            if (meta.rowSpan > 1) listener?.onResize(meta.appWidgetId, currentCol, meta.rowSpan - 1)
-        })
-        heightRow.addView(pillButton("${l10n.widgetHeight} +") {
-            if (meta.rowSpan < 8) listener?.onResize(meta.appWidgetId, currentCol, meta.rowSpan + 1)
-        })
-
-        container.addView(topRow)
-        container.addView(sizeRow)
-        container.addView(heightRow)
-        overlay.addView(
-            container,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
         )
-        return overlay
+
+        // Display current dimensions unobtrusively in the top-left corner.
+        val size = TextView(context).apply {
+            text = "${meta.colSpan} × ${meta.rowSpan}"
+            textSize = 11f
+            setTextColor(0xFFFFFFFF.toInt())
+            setPadding(
+                UiUtils.dp(context, 7), UiUtils.dp(context, 4),
+                UiUtils.dp(context, 7), UiUtils.dp(context, 4)
+            )
+            background = UiUtils.roundedBg(
+                fillColor = 0xCC292929.toInt(),
+                radiusDp = 7f,
+                context = context
+            )
+            isClickable = false
+        }
+        wrapper.addView(
+            size,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.START
+            ).apply {
+                val margin = UiUtils.dp(context, 6)
+                topMargin = margin
+                marginStart = margin
+            }
+        )
     }
 
-    private data class PlacedRect(val left: Int, val top: Int, val width: Int, val height: Int)
+    private fun installGestureHandling(
+        wrapper: FrameLayout,
+        meta: PlacedWidget,
+        initialIndex: Int
+    ) {
+        val touchSlop = UiUtils.dp(context, 12).toFloat()
+        val resizeZone = UiUtils.dp(context, 48).toFloat()
+        var downX = 0f
+        var downY = 0f
+        var lastResizeX = 0f
+        var lastResizeY = 0f
+        var resizing = false
+        var dragging = false
+        var moved = false
+        var lastMoveDirection = 0
+
+        wrapper.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    lastResizeX = event.rawX
+                    lastResizeY = event.rawY
+                    resizing = event.x >= view.width - resizeZone &&
+                        event.y >= view.height - resizeZone
+                    dragging = false
+                    moved = false
+                    lastMoveDirection = 0
+                    true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+
+                    if (resizing) {
+                        val stepX = UiUtils.dp(context, 56).toFloat()
+                        val stepY = (rowHeightPx + gapPx).toFloat()
+                        val deltaX = event.rawX - lastResizeX
+                        val deltaY = event.rawY - lastResizeY
+                        val colSteps = (deltaX / stepX).toInt()
+                        val rowSteps = (deltaY / stepY).toInt()
+
+                        if (colSteps != 0 || rowSteps != 0) {
+                            val newCols = (meta.colSpan + colSteps).coerceIn(1, columns)
+                            val newRows = (meta.rowSpan + rowSteps).coerceIn(1, 8)
+                            if (newCols != meta.colSpan || newRows != meta.rowSpan) {
+                                listener?.onResize(meta.appWidgetId, newCols, newRows)
+                                lastResizeX += colSteps * stepX
+                                lastResizeY += rowSteps * stepY
+                            }
+                        }
+                        moved = true
+                    } else if (kotlin.math.abs(dy) > touchSlop &&
+                        kotlin.math.abs(dy) > kotlin.math.abs(dx)
+                    ) {
+                        dragging = true
+                        val direction = if (dy > 0) 1 else -1
+                        val threshold = max(view.height / 2f, UiUtils.dp(context, 48).toFloat())
+                        if (kotlin.math.abs(dy) >= threshold && direction != lastMoveDirection) {
+                            listener?.onMove(meta.appWidgetId, direction)
+                            lastMoveDirection = direction
+                            moved = true
+                        }
+                    }
+                    true
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (!moved && !resizing && !dragging && initialIndex >= 0) {
+                        // Consume the gesture in edit mode; taps do not launch widget content.
+                    }
+                    view.performClick()
+                    true
+                }
+
+                else -> true
+            }
+        }
+    }
+
+    private data class PlacedRect(
+        val left: Int,
+        val top: Int,
+        val width: Int,
+        val height: Int
+    )
 
     private fun computeLayout(availableWidth: Int): Pair<List<PlacedRect>, Int> {
         if (items.isEmpty() || availableWidth <= 0) return emptyList<PlacedRect>() to 0
 
         val totalGapW = gapPx * (columns - 1)
         val cellW = max(1f, (availableWidth - totalGapW).toFloat() / columns)
-
-        // Track occupancy per grid cell (dynamic rows)
         val occupied = mutableListOf<BooleanArray>()
+
         fun ensureRows(rowCount: Int) {
             while (occupied.size < rowCount) occupied.add(BooleanArray(columns))
         }
 
-        fun canPlace(row: Int, col: Int, cSpan: Int, rSpan: Int): Boolean {
-            if (col + cSpan > columns) return false
-            ensureRows(row + rSpan)
-            for (r in row until row + rSpan) {
-                for (c in col until col + cSpan) {
+        fun canPlace(row: Int, col: Int, colSpan: Int, rowSpan: Int): Boolean {
+            if (col + colSpan > columns) return false
+            ensureRows(row + rowSpan)
+            for (r in row until row + rowSpan) {
+                for (c in col until col + colSpan) {
                     if (occupied[r][c]) return false
                 }
             }
             return true
         }
 
-        fun mark(row: Int, col: Int, cSpan: Int, rSpan: Int) {
-            ensureRows(row + rSpan)
-            for (r in row until row + rSpan) {
-                for (c in col until col + cSpan) {
-                    occupied[r][c] = true
-                }
+        fun mark(row: Int, col: Int, colSpan: Int, rowSpan: Int) {
+            ensureRows(row + rowSpan)
+            for (r in row until row + rowSpan) {
+                for (c in col until col + colSpan) occupied[r][c] = true
             }
         }
 
         val rects = mutableListOf<PlacedRect>()
         var maxBottom = 0
-
-        for (item in items) {
-            val cSpan = item.meta.colSpan.coerceIn(1, columns)
-            val rSpan = item.meta.rowSpan.coerceIn(1, 8)
-            var placedRow = 0
-            var placedCol = 0
+        items.forEach { item ->
+            val colSpan = item.meta.colSpan.coerceIn(1, columns)
+            val rowSpan = item.meta.rowSpan.coerceIn(1, 8)
+            var row = 0
+            var col = 0
             var found = false
+
             while (!found) {
-                for (c in 0..(columns - cSpan)) {
-                    if (canPlace(placedRow, c, cSpan, rSpan)) {
-                        placedCol = c
+                for (candidateCol in 0..(columns - colSpan)) {
+                    if (canPlace(row, candidateCol, colSpan, rowSpan)) {
+                        col = candidateCol
                         found = true
                         break
                     }
                 }
-                if (!found) placedRow++
+                if (!found) row++
             }
-            mark(placedRow, placedCol, cSpan, rSpan)
 
-            val left = (placedCol * (cellW + gapPx)).roundToInt()
-            val top = placedRow * (rowHeightPx + gapPx)
-            val width = (cSpan * cellW + (cSpan - 1) * gapPx).roundToInt()
-            val height = rSpan * rowHeightPx + (rSpan - 1) * gapPx
+            mark(row, col, colSpan, rowSpan)
+            val left = (col * (cellW + gapPx)).roundToInt()
+            val top = row * (rowHeightPx + gapPx)
+            val width = (colSpan * cellW + (colSpan - 1) * gapPx).roundToInt()
+            val height = rowSpan * rowHeightPx + (rowSpan - 1) * gapPx
             rects.add(PlacedRect(left, top, width, height))
             maxBottom = max(maxBottom, top + height)
         }
-
         return rects to maxBottom
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val availableWidth = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
+        val availableWidth = (
+            MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+        ).coerceAtLeast(0)
         val (rects, totalHeight) = computeLayout(availableWidth)
 
-        items.forEachIndexed { i, item ->
-            val rect = rects.getOrNull(i) ?: return@forEachIndexed
+        items.forEachIndexed { index, item ->
+            val rect = rects.getOrNull(index) ?: return@forEachIndexed
             item.wrapper.measure(
                 MeasureSpec.makeMeasureSpec(rect.width, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(rect.height, MeasureSpec.EXACTLY)
             )
-            // Inform widget host view of exact dp size so widgets render responsively
+
             val density = resources.displayMetrics.density
-            val wDp = (rect.width / density).roundToInt().coerceAtLeast(40)
-            val hDp = (rect.height / density).roundToInt().coerceAtLeast(40)
-            item.hostView?.let { hv ->
+            val widthDp = (rect.width / density).roundToInt().coerceAtLeast(40)
+            val heightDp = (rect.height / density).roundToInt().coerceAtLeast(40)
+            item.hostView?.let { host ->
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        hv.updateAppWidgetSize(Bundle(), listOf(SizeF(wDp.toFloat(), hDp.toFloat())))
+                        host.updateAppWidgetSize(
+                            Bundle(),
+                            listOf(android.util.SizeF(widthDp.toFloat(), heightDp.toFloat()))
+                        )
                     } else {
                         @Suppress("DEPRECATION")
-                        hv.updateAppWidgetSize(Bundle(), wDp, hDp, wDp, hDp)
+                        host.updateAppWidgetSize(Bundle(), widthDp, heightDp, widthDp, heightDp)
                     }
                 } catch (_: Exception) {
                 }
             }
         }
 
-        val finalH = totalHeight + paddingTop + paddingBottom
+        val finalHeight = totalHeight + paddingTop + paddingBottom
         setMeasuredDimension(
             resolveSize(availableWidth + paddingLeft + paddingRight, widthMeasureSpec),
-            resolveSize(finalH, heightMeasureSpec)
+            resolveSize(finalHeight, heightMeasureSpec)
         )
     }
 
-    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        val availableWidth = (r - l - paddingLeft - paddingRight).coerceAtLeast(0)
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        val availableWidth = (right - left - paddingLeft - paddingRight).coerceAtLeast(0)
         val (rects, _) = computeLayout(availableWidth)
-        items.forEachIndexed { i, item ->
-            val rect = rects.getOrNull(i) ?: return@forEachIndexed
+        items.forEachIndexed { index, item ->
+            val rect = rects.getOrNull(index) ?: return@forEachIndexed
             item.wrapper.layout(
                 paddingLeft + rect.left,
                 paddingTop + rect.top,
