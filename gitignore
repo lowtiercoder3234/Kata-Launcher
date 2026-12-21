@@ -1,0 +1,16 @@
+# Gradle & build output
+.gradle/
+build/
+app/build/
+*.apk
+*.aab
+
+# Local config
+local.properties
+.idea/
+*.iml
+
+# Signing (jangan pernah di-commit)
+*.jks
+*.keystore
+*.b64
